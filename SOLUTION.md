@@ -1,6 +1,6 @@
 # Towers service: QA assessment
 
-This document covers how I tested the Towers inventory service, the defects I found and the evidence for each. The application (`server.js`, `public/index.html`) is the system under test and has not been modified.
+This document covers how I tested the Towers inventory service, the defects I found, the evidence for each, and the automated tests that guard against them. The application (`server.js`, `public/index.html`) is the system under test and has not been modified.
 
 ## 1. Approach
 
@@ -428,3 +428,97 @@ message shown: "Added"   rows before=3 after=3
 - **Unknown routes and methods return Express's HTML 404 page**, not JSON (G4, G5). There's no update or delete endpoint, so bad records can only be removed in the database itself.
 - **Responses include `X-Powered-By: Express`.** It's a minor hardening item.
 - **Console noise.** Chrome logs `GET /favicon.ico 404 (Not Found)` on every page load, because the app serves no icon. It's harmless, but it puts an error in the console of a healthy page, which makes real errors easier to miss. Apart from that, the only console errors came from UI-01 and UI-06. The `[DEFAULT]: WARN` lines from `libs.chunk.js` visible in some DevTools screenshots come from a browser extension, not from the app, which has no script files of its own.
+
+## 6. Test automation
+
+Playwright with TypeScript. API tests use Playwright's `request` fixture; UI tests drive Chromium. One command runs everything: `npm test` starts the app, runs 56 tests in about 8 seconds, and stops the app.
+
+### Running the tests
+
+| Command | What it does |
+|---|---|
+| `npm test` | All tests. Known defects are expected and the run is green. |
+| `npm run test:strict` | The same tests, but every known defect is reported as a failure. Today: 46 failed, 6 passed, 4 skipped. |
+| `npm run test:api` / `npm run test:ui` | One layer only. |
+| `npx playwright test --grep @known-bug` | Only the tests that cover a reported defect. |
+| `npm run report` | Opens the HTML report from the last run. |
+| `npm run typecheck` | Type-checks the test code. |
+
+### Structure
+
+```
+playwright.config.ts      three projects (helpers, api, ui); starts the app on port 3100
+tests/
+  support/
+    db.ts                 opens data.sqlite, resets it to the seed rows, reads rows back
+    fixtures.ts           db fixture (resets before every test) and towersPage fixture
+    known-bug.ts          knownBug() helper, see below
+    known-bug.spec.ts     tests for the helper itself
+    towers-page.ts        page object for the towers page
+  api/                    one spec per endpoint, plus error handling
+  ui/towers.spec.ts       browser flows
+```
+
+### Design decisions and trade-offs
+
+**Known defects: assert the correct behaviour, invert only that assertion.** Every defect test is written against the behaviour the service should have. The final assertion goes through `knownBug('API-01', () => ...)`. If the assertion fails, the defect is still there and the test passes, with a `known-bug` annotation in the report. If it passes, the defect has been fixed, and the test fails with "API-01 no longer reproduces", so someone turns it into a plain assertion and updates this document. Any error that isn't an assertion failure, such as a timeout or a selector that matches nothing, is rethrown. I chose this over the alternatives:
+
+- `test.fail()` inverts the whole test, so a server that never started, or a typo in a locator, would also show as a pass. `knownBug()` inverts one assertion and nothing else. [known-bug.spec.ts](tests/support/known-bug.spec.ts) checks this: a still-present defect passes, a fixed one fails, and a plain `TypeError` is never swallowed.
+- Leaving the tests red means a build that is always failing. People stop reading it, and a new regression hides among the known failures.
+- Asserting the buggy behaviour, for example `expect(status).toBe(201)` for a duplicate, would record the defect as if it were the requirement.
+
+`npm run test:strict` sets `KNOWN_BUGS=fail`, which makes the helper run the assertions normally. That's the view for a defect review: every defect as a red test with an expected-versus-actual diff.
+
+**Each test checks what must stay true, as an ordinary assertion.** For example, the API-02 tests confirm through the database that nothing was written, which is true today and must stay true after a fix, before handing the status code to `knownBug()`. UI-04 checks that the page requests `?status=active`. That locates the fault in the API rather than the page.
+
+**Test data: every test starts from the same three rows.** An automatic fixture resets `data.sqlite` before each test with SQL: it deletes the towers, restarts the id counter and inserts Alpha, Beta and Gamma. Tests don't depend on run order, ids are always 1, 2 and 3, and the next one is 4. I reset through SQL instead of deleting the file because Windows won't delete a file the app has open. That came up during exploration, when `npm start` was holding it.
+
+The trade-offs:
+- The tests share `data.sqlite` with `npm start`, so running them removes any towers added by hand.
+- One shared file means tests run one at a time (`workers: 1`). At this size the whole suite takes about 8 seconds, so it doesn't matter. For a larger suite, the database path would need to be configurable (an app change), so each worker could have its own file and run in parallel.
+- The seed rows are written into the tests rather than taken from the app. Tests should own their data, but if the app's seed changes, the tests won't follow it.
+
+**Database checks back up what the API claims.** The `db` fixture also reads rows back. Tests use it to confirm that "nothing was saved" (API-02, UI-02), that valid heights are stored as integers, and that invalid values are not stored at all (API-03, which fails today). The UI sends height as a string, so the "adds a valid tower" test checks that it was stored as the integer 90.
+
+**A separate server.** Playwright starts `node server.js` on port 3100 (`reuseExistingServer: false`), so a test run never talks to a developer's instance on port 3000.
+
+**Waiting on events, not timers.** The page object waits for the API response an action triggers, then for the table to show as many rows as that response contained. There are no fixed sleeps. Two checks have to prove something did *not* happen: UI-05 (no create request leaves the browser) and UI-06 (no error message appears). Those wait for at most one second.
+
+**Fault injection for UI-06.** The only real 500 on the list endpoint comes from a repeated `?status=` parameter, which the UI never sends. The test uses `page.route` to answer the page's request with a 500 instead.
+
+**UI-01 checks the DOM, not a dialog.** The payload sets a flag instead of calling `alert()`, and the test checks that the name cell contains no HTML elements and that its text equals the input. That is deterministic and needs no timing.
+
+**Negative and boundary cases are tables.** Rows of input and expected status, with each row reported as its own test. Adding a case is one line.
+
+**No retries.** The suite is deterministic by design, and a retry would hide flakiness instead of exposing it. To check stability, I ran it five times in a row (`--repeat-each=5`): 280 of 280 passed.
+
+**Locators.** Buttons and inputs are found by role and label (`getByRole`, `getByLabel`), the way a user finds them. The table has no accessible names, so its cells use the `#grid` id.
+
+### Coverage
+
+| Defect | Severity | Automated tests |
+|---|---|---|
+| API-01 | High | 3: active, inactive and an unknown status. UI-04 covers the page. |
+| API-02 | Critical | 9 requests that save nothing, each also checking the database |
+| API-03 | High | 13 invalid values |
+| API-04 | Medium | 2: number and array names |
+| API-05 | Medium | 2: case and trailing-space variants |
+| API-06 | High | 2: seed data, and the 100 m boundary |
+| API-07 | Medium | 5 ids |
+| API-08 | Medium | 3: malformed JSON, oversized body, repeated parameter |
+| UI-01 | Critical | 1 |
+| UI-02 | High | 1 |
+| UI-03 | Medium | 1 |
+| UI-04 | High | 1 |
+| UI-05 | Medium | 2: empty fields, negative height |
+| UI-06 | Medium | 1: failed list request. The failed-create case was reproduced manually. |
+| UI-07 | Low | Not automated. It's low impact, API-01 hides it, and it was reproduced manually. |
+
+Six baseline tests pass today and protect behaviour that works: listing towers, reading one by id, creating a valid tower, the summary's `total`, `activeCount` and `avgHeight`, the page listing towers, and the page adding a valid tower.
+
+### With more time
+
+- A configurable database path, so tests can run in parallel with a database per worker.
+- Response schema checks for every endpoint.
+- Accessibility checks on the page (axe).
+- Firefox and WebKit projects for the UI tests.
