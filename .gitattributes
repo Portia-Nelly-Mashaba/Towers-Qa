@@ -1,0 +1,2 @@
+# Store text files with LF in the repo so diffs and the Linux CI runner stay consistent
+* text=auto eol=lf

@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# SQLite database created by the app at runtime (plus WAL side files)
+data.sqlite
+data.sqlite-wal
+data.sqlite-shm
+
+# Playwright output
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Local environment
+.env
