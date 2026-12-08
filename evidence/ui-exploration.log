@@ -1,0 +1,64 @@
+# UI exploration log
+# Target: http://localhost:3100 (fresh database)   Browser: Chromium 159.0.8154.6 via Playwright, headless   Run at: 2026-12-08T12:51:26.641Z
+
+## U1 Initial load
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+  rows: ["1 | Alpha | 80 | active","2 | Beta | 120 | inactive","3 | Gamma | 100 | active"]
+  screenshot: evidence/ui/u1-initial-load.png
+
+## U2 Sort by Height (desc)
+  heights after sort: ["80","120","100"]   expected: ["120","100","80"]
+  screenshot: evidence/ui/u2-sort-by-height.png
+
+## U3 Show Active Only
+  [network] GET /api/towers?status=active  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+  statuses shown: ["active","inactive","active"]   expected: no "inactive"
+  screenshot: evidence/ui/u3-show-active-only.png
+
+## U4 Add a tower whose name already exists (Alpha)
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+  [network] POST /api/towers  body={"name":"Alpha","height_m":"50","status":"active"}  ->  201 {"id":0,"note":"created"}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+  message shown: "Added"   rows before=3 after=3
+  screenshot: evidence/ui/u4-duplicate-shows-added.png
+
+## U5 Submit the form with name and height left empty
+  [network] POST /api/towers  body={"name":"","height_m":"","status":"active"}  ->  201 {"id":4}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"}]
+  message shown: "Added"   last row: "4 |  |  | active"
+  screenshot: evidence/ui/u5-empty-form-saved.png
+  submitting the empty form a second time:
+  [network] POST /api/towers  body={"name":"","height_m":"","status":"active"}  ->  201 {"id":0,"note":"created"}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"}]
+  message shown: "Added"   rows=4
+
+## U6 Height field with negative and decimal values
+  [network] POST /api/towers  body={"name":"NegativeFromUI","height_m":"-15","status":"active"}  ->  201 {"id":5}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"},{"id":5,"name":"NegativeFromUI","height_m":-15,"status":"active"}]
+  last row: "5 | NegativeFromUI | -15 | active"
+  height 0.5: POST sent=false; browser validation message: "Please enter a valid value. The two nearest valid values are 0 and 1."
+
+## U7 Active filter is dropped after adding a tower
+  [network] GET /api/towers?status=active  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"},{"id":5,"name":"NegativeFromUI","height_m":-15,"status":"active"}]
+  [network] POST /api/towers  body={"name":"Echo","height_m":"70","status":"inactive"}  ->  201 {"id":6}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"},{"id":5,"name":"NegativeFromUI","height_m":-15,"status":"active"},{"id":6,"name":"Echo","height_m":70,"status":"inactive"}]
+  -> the reload after submit requests /api/towers without ?status=active
+  form after submit: name="Echo" height="70" (not cleared)
+
+## U8 Name containing HTML (stored XSS)
+  [console.error] Failed to load resource: the server responded with a status of 404 (Not Found)  (/x)
+  [dialog:alert] "localhost"
+  [network] POST /api/towers  body={"name":"<img src=x onerror=alert(document.domain)>","height_m":"10","status":"active"}  ->  201 {"id":7}
+  [network] GET /api/towers  ->  200 [{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"","height_m":"","status":"active"},{"id":5,"name":"NegativeFromUI","height_m":-15,"status":"active"},{"id":6,"name":"Echo","height_m":70,"status":"inactive"},{"id":7,"name":"<img src=x onerror=alert(document.doma…
+  name cell innerHTML: "<img src=\"x\" onerror=\"alert(document.domain)\">"
+  reload the page (any user opening the page):
+  [console.error] Failed to load resource: the server responded with a status of 404 (Not Found)  (/x)
+  [dialog:alert] "localhost"
+  screenshot: evidence/ui/u8-stored-xss.png
+
+## U9 List request fails (500 simulated with page.route)
+  [console.error] Failed to load resource: the server responded with a status of 500 (Internal Server Error)  (/api/towers)
+  [pageerror] data is not iterable
+  [network] GET /api/towers  ->  500 {"error":"unexpected"}
+  rows before=7 after=0   message shown: ""
+  screenshot: evidence/ui/u9-list-error-empties-table.png

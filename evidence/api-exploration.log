@@ -1,0 +1,473 @@
+# API exploration log
+# Target: http://localhost:3000   Run at: 2026-12-08T12:47:07Z
+
+## A. GET /api/towers (list and status filter)
+
+### A1 baseline list
+$ curl -s -i http://localhost:3000/api/towers
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+
+
+### A2 filter status=active
+$ curl -s -i 'http://localhost:3000/api/towers?status=active'
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+
+
+### A3 filter status=inactive
+$ curl -s -i 'http://localhost:3000/api/towers?status=inactive'
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+
+
+### A4 filter on a status nobody has
+$ curl -s -i 'http://localhost:3000/api/towers?status=decommissioned'
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+
+
+### A5 status param repeated
+$ curl -s -i 'http://localhost:3000/api/towers?status=active&status=inactive'
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json; charset=utf-8
+
+{"error":"unexpected"}
+
+
+### A6 filter value with SQL in it
+$ curl -s -i "http://localhost:3000/api/towers?status=x%27%20OR%20%271%27%3D%271"
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"}]
+
+
+## B. GET /api/towers/summary
+
+### B1 summary on seed data
+$ curl -s -i http://localhost:3000/api/towers/summary
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"total":3,"tallCount":3,"activeCount":2,"avgHeight":100}
+
+
+## C. GET /api/towers/:id
+
+### C1 existing id
+$ curl -s -i http://localhost:3000/api/towers/1
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"id":1,"name":"Alpha","height_m":80,"status":"active"}
+
+
+### C2 id that does not exist
+$ curl -s -i http://localhost:3000/api/towers/9999
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+### C3 id 0
+$ curl -s -i http://localhost:3000/api/towers/0
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+### C4 negative id
+$ curl -s -i http://localhost:3000/api/towers/-1
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+### C5 non-numeric id
+$ curl -s -i http://localhost:3000/api/towers/abc
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+### C6 decimal id
+$ curl -s -i http://localhost:3000/api/towers/1.5
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+### C7 zero-padded id
+$ curl -s -i http://localhost:3000/api/towers/01
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"id":1,"name":"Alpha","height_m":80,"status":"active"}
+
+
+### C8 id with SQL in it
+$ curl -s -i 'http://localhost:3000/api/towers/1%20OR%201=1'
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{}
+
+
+## D. POST /api/towers: create and conflicts
+
+### D1 valid tower
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Delta","height_m":90,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":4}
+
+
+### D2 read back the new tower
+$ curl -s -i http://localhost:3000/api/towers/4
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"id":4,"name":"Delta","height_m":90,"status":"active"}
+
+
+### D3 duplicate name (Alpha exists)
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Alpha","height_m":50,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### D4 total after duplicate
+$ curl -s -i http://localhost:3000/api/towers/summary
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"total":4,"tallCount":4,"activeCount":3,"avgHeight":97.5}
+
+
+### D5 same name, different case
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"alpha","height_m":80,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":5}
+
+
+### D6 same name, trailing space
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Alpha ","height_m":80,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":6}
+
+
+## E. POST /api/towers: missing fields and wrong types
+
+### E1 empty object
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E2 missing height_m
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"NoHeight","status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E3 missing name
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"height_m":50,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E4 height_m null
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"NullHeight","height_m":null}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E5 name is an object
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":{"a":1},"height_m":10}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E6 name is an array
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":["ArrayName"],"height_m":10}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":7}
+
+
+### E7 name is a number
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":12345,"height_m":10}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":8}
+
+
+### E8 height_m is boolean
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"BoolHeight","height_m":true}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E9 JSON body sent as text/plain
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: text/plain' -d '{"name":"PlainText","height_m":10}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### E10 no body at all
+$ curl -s -i -X POST http://localhost:3000/api/towers
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+## F. POST /api/towers: invalid values (boundaries)
+
+### F1 negative height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Neg","height_m":-50,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":9}
+
+
+### F2 zero height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Zero","height_m":0,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":10}
+
+
+### F3 decimal height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Decimal","height_m":12.5,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":11}
+
+
+### F4 text height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"TextHeight","height_m":"abc","status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":12}
+
+
+### F5 empty-string height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"EmptyHeight","height_m":"","status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":13}
+
+
+### F6 numeric string height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"StringNum","height_m":"150","status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":14}
+
+
+### F7 height beyond double range (1e309)
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Infinite","height_m":1e309,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":15}
+
+
+### F8 unrealistic height
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Huge","height_m":2147483648000,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":16}
+
+
+### F9 unknown status
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"Banana","height_m":10,"status":"banana"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":17}
+
+
+### F10 status wrong case
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"CaseStatus","height_m":10,"status":"Active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":18}
+
+
+### F11 empty status
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"EmptyStatus","height_m":10,"status":""}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":19}
+
+
+### F12 empty name
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"","height_m":10,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":20}
+
+
+### F13 whitespace-only name
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"   ","height_m":10,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":21}
+
+
+### F14 1000-character name
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' --data-binary @long-name.json
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":22}
+
+
+### F15 HTML/script in name
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{"name":"<img src=x onerror=alert(document.domain)>","height_m":10,"status":"active"}'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":23}
+
+
+### F16 SQL in name, sql-name.json = {"name":"Robert'); DROP TABLE towers;--","height_m":10,"status":"active"}
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' --data-binary @sql-name.json
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":24}
+
+
+## G. Error handling
+
+### G1 malformed JSON
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' -d '{bad json'
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json; charset=utf-8
+
+{"error":"server"}
+
+
+### G2 body over the 100kb parser limit
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/json' --data-binary @oversized.json
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json; charset=utf-8
+
+{"error":"server"}
+
+
+### G3 XML content type
+$ curl -s -i -X POST http://localhost:3000/api/towers -H 'Content-Type: application/xml' -d '<tower><name>X</name></tower>'
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+
+{"id":0,"note":"created"}
+
+
+### G4 DELETE (no such endpoint)
+$ curl -s -i -X DELETE http://localhost:3000/api/towers/1
+HTTP/1.1 404 Not Found
+Content-Security-Policy: default-src 'none'
+X-Content-Type-Options: nosniff
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Error</title>
+</head>
+<body>
+<pre>Cannot DELETE /api/towers/1</pre>
+</body>
+</html>
+
+
+### G5 unknown API route
+$ curl -s -i http://localhost:3000/api/nope
+HTTP/1.1 404 Not Found
+Content-Security-Policy: default-src 'none'
+X-Content-Type-Options: nosniff
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Error</title>
+</head>
+<body>
+<pre>Cannot GET /api/nope</pre>
+</body>
+</html>
+
+
+## H. State after exploration
+
+### H1 full list
+$ curl -s -i http://localhost:3000/api/towers
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+[{"id":1,"name":"Alpha","height_m":80,"status":"active"},{"id":2,"name":"Beta","height_m":120,"status":"inactive"},{"id":3,"name":"Gamma","height_m":100,"status":"active"},{"id":4,"name":"Delta","height_m":90,"status":"active"},{"id":5,"name":"alpha","height_m":80,"status":"active"},{"id":6,"name":"Alpha ","height_m":80,"status":"active"},{"id":7,"name":"ArrayName","height_m":10,"status":"inactive"},{"id":8,"name":"12345.0","height_m":10,"status":"inactive"},{"id":9,"name":"Neg","height_m":-50,"status":"active"},{"id":10,"name":"Zero","height_m":0,"status":"active"},{"id":11,"name":"Decimal","height_m":12.5,"status":"active"},{"id":12,"name":"TextHeight","height_m":"abc","status":"active"},{"id":13,"name":"EmptyHeight","height_m":"","status":"active"},{"id":14,"name":"StringNum","height_m":150,"status":"active"},{"id":15,"name":"Infinite","height_m":null,"status":"active"},{"id":16,"name":"Huge","height_m":2147483648000,"status":"active"},{"id":17,"name":"Banana","height_m":10,"status":"banana"},{"id":18,"name":"CaseStatus","height_m":10,"status":"Active"},{"id":19,"name":"EmptyStatus","height_m":10,"status":"inactive"},{"id":20,"name":"","height_m":10,"status":"active"},{"id":21,"name":"   ","height_m":10,"status":"active"},{"id":22,"name":"NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN","height_m":10,"status":"active"},{"id":23,"name":"<img src=x onerror=alert(document.domain)>","height_m":10,"status":"active"},{"id":24,"name":"Robert'); DROP TABLE towers;--","height_m":10,"status":"active"}]
+
+
+### H2 summary
+$ curl -s -i http://localhost:3000/api/towers/summary
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+{"total":24,"tallCount":24,"activeCount":18,"avgHeight":null}
+
+
