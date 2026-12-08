@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Towers</title>
+    <style>
+      body { font-family: sans-serif; margin: 2rem; }
+      table { border-collapse: collapse; width: 480px; }
+      th, td { border: 1px solid #ccc; padding: 6px 8px; }
+      #msg { margin-top: 0.5rem; color: green; }
+    </style>
+  </head>
+  <body>
+    <h1>Towers</h1>
+
+    <div>
+      <button id="refresh">Refresh</button>
+      <button id="filterActive">Show Active Only</button>
+      <button id="sortHeight">Sort by Height (desc)</button>
+    </div>
+
+    <table id="grid">
+      <thead><tr><th>Id</th><th>Name</th><th>Height (m)</th><th>Status</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <h2>Add Tower</h2>
+    <form id="addForm">
+      <label>Name <input id="name" /></label>
+      <label>Height <input id="height" type="number" /></label>
+      <label>Status
+        <select id="status">
+          <option value="active">active</option>
+          <option value="inactive">inactive</option>
+        </select>
+      </label>
+      <button type="submit">Create</button>
+    </form>
+    <div id="msg"></div>
+
+    <script>
+      const $ = s => document.querySelector(s);
+      const $grid = $('#grid tbody');
+      const $msg = $('#msg');
+
+      async function load(status) {
+        const url = status ? `/api/towers?status=${encodeURIComponent(status)}` : '/api/towers';
+        const res = await fetch(url);
+        const data = await res.json();
+        $grid.innerHTML = '';
+        for (const t of data) {
+          const tr = document.createElement('tr');
+          // Intentionally no escaping
+          tr.innerHTML = `<td>${t.id}</td><td>${t.name}</td><td class="h">${t.height_m}</td><td>${t.status}</td>`;
+          $grid.appendChild(tr);
+        }
+      }
+
+      $('#refresh').addEventListener('click', () => load());
+      $('#filterActive').addEventListener('click', () => load('active'));
+
+      // Bug: sorts heights as strings, not numbers
+      $('#sortHeight').addEventListener('click', () => {
+        const rows = Array.from($grid.querySelectorAll('tr'));
+        rows.sort((a, b) => {
+          const ah = a.querySelector('.h').textContent;
+          const bh = b.querySelector('.h').textContent;
+          return bh.localeCompare(ah); // string compare, not numeric
+        });
+        $grid.innerHTML = '';
+        rows.forEach(r => $grid.appendChild(r));
+      });
+
+      $('#addForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          name: $('#name').value, // no trimming or validation
+          height_m: $('#height').value, // string, not number
+          status: $('#status').value
+        };
+        const res = await fetch('/api/towers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        // Bug: ignores response status; always shows success
+        $msg.textContent = 'Added';
+        await load();
+      });
+
+      load();
+    </script>
+  </body>
+</html>
