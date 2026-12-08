@@ -41,7 +41,16 @@ This starts its own copy of the app on port 3100, runs all the tests and stops t
 | `npm run report` | Opens the HTML report from the last run. |
 | `npm run typecheck` | Type-checks the test code. |
 
-How known defects are handled is explained in [SOLUTION.md, section 6](SOLUTION.md#6-test-automation).
+How known defects are handled is explained in [SOLUTION.md, section 7](SOLUTION.md#7-test-automation).
+
+## Query the database
+
+```bash
+node scripts/query.js sql/api-06-tall-count.sql
+node scripts/query.js "SELECT * FROM towers"
+```
+
+The script opens `data.sqlite` read-only and prints each result as a Markdown table. The queries used as evidence are in `sql/`, and the results are explained in [SOLUTION.md, section 6](SOLUTION.md#6-sql-evidence).
 
 ## Regenerate the exploration evidence
 
@@ -50,6 +59,7 @@ Each script expects a fresh database, so before each one stop the app, delete `d
 ```bash
 bash scripts/exploration/explore-api.sh > evidence/api-exploration.log
 node scripts/exploration/explore-ui.js . http://localhost:3000
+bash scripts/sql-evidence.sh > evidence/sql-evidence.log
 ```
 
 The UI script writes `evidence/ui-exploration.log` and the screenshots in `evidence/ui/`.
@@ -59,6 +69,9 @@ The UI script writes `evidence/ui-exploration.log` and the screenshots in `evide
 ```
 server.js, public/        system under test (unmodified)
 tests/                    Playwright tests (api, ui) and shared support code
+sql/                      SQL queries used as evidence
+scripts/query.js          runs SQL against data.sqlite, read-only
+scripts/sql-evidence.sh   regenerates the SQL evidence log
 scripts/exploration/      scripts that produced the exploration evidence
 evidence/                 logs and screenshots referenced from SOLUTION.md
 ```

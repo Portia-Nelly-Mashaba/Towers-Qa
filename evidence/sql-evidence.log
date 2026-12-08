@@ -1,0 +1,96 @@
+# SQL evidence log
+# Target: http://localhost:3000   Run at: 2026-12-08T17:35:19Z
+
+## 1. API-06 on the seed data
+
+$ curl -s http://localhost:3000/api/towers/summary
+{"total":3,"tallCount":3,"activeCount":2,"avgHeight":100}
+
+$ node scripts/query.js sql/api-06-tall-count.sql
+-- API-06: GET /api/towers/summary reports tallCount equal to the total number of towers.
+
+-- Each tower, and whether it is taller than 100 m (1 = yes, 0 = no).
+SELECT id, name, height_m, height_m > 100 AS taller_than_100m
+FROM towers
+ORDER BY id;
+
+| id | name | height_m | taller_than_100m |
+| --- | --- | --- | --- |
+| 1 | Alpha | 80 | 0 |
+| 2 | Beta | 120 | 1 |
+| 3 | Gamma | 100 | 0 |
+
+-- The correct count next to the expression server.js uses.
+-- SUM adds up the 1s. COUNT counts every row where the comparison is not NULL, and a
+-- comparison returns 0 or 1, never NULL, so COUNT returns the number of rows.
+SELECT COUNT(*)              AS total_towers,
+       SUM(height_m > 100)   AS taller_than_100m,
+       COUNT(height_m > 100) AS api_tallCount_expression
+FROM towers;
+
+| total_towers | taller_than_100m | api_tallCount_expression |
+| --- | --- | --- |
+| 3 | 1 | 3 |
+
+
+
+## 2. API-03 after replaying the API exploration probes
+
+$ bash scripts/exploration/explore-api.sh > /dev/null
+
+
+$ curl -s http://localhost:3000/api/towers/summary
+{"total":24,"tallCount":24,"activeCount":18,"avgHeight":null}
+
+$ node scripts/query.js sql/api-03-invalid-rows.sql
+-- API-03: rows that break the rules the API should enforce.
+-- Rules assumed (no spec): name is a non-empty trimmed string of at most 100 characters,
+-- height_m is a whole number from 1 to 1000, status is 'active' or 'inactive'.
+-- quote() shows the stored value as a SQL literal, so empty and blank text is visible.
+SELECT id,
+       quote(substr(name, 1, 20)) AS name_first_20_chars,
+       length(name)               AS name_length,
+       quote(height_m)            AS height_m,
+       typeof(height_m)           AS height_type,
+       quote(status)              AS status
+FROM towers
+WHERE typeof(height_m) <> 'integer'
+   OR height_m NOT BETWEEN 1 AND 1000
+   OR trim(name) = ''
+   OR length(name) > 100
+   OR status NOT IN ('active', 'inactive')
+ORDER BY id;
+
+| id | name_first_20_chars | name_length | height_m | height_type | status |
+| --- | --- | --- | --- | --- | --- |
+| 9 | 'Neg' | 3 | -50 | integer | 'active' |
+| 10 | 'Zero' | 4 | 0 | integer | 'active' |
+| 11 | 'Decimal' | 7 | 12.5 | real | 'active' |
+| 12 | 'TextHeight' | 10 | 'abc' | text | 'active' |
+| 13 | 'EmptyHeight' | 11 | '' | text | 'active' |
+| 15 | 'Infinite' | 8 | 9.0e+999 | real | 'active' |
+| 16 | 'Huge' | 4 | 2147483648000 | integer | 'active' |
+| 17 | 'Banana' | 6 | 10 | integer | 'banana' |
+| 18 | 'CaseStatus' | 10 | 10 | integer | 'Active' |
+| 20 | '' | 0 | 10 | integer | 'active' |
+| 21 | '   ' | 3 | 10 | integer | 'active' |
+| 22 | 'NNNNNNNNNNNNNNNNNNNN' | 1000 | 10 | integer | 'active' |
+
+-- Bad heights also break a corrected tallCount. SQLite sorts every TEXT value above every
+-- number, so text heights pass "height_m > 100" alongside the real tall towers.
+SELECT id, quote(height_m) AS height_m, typeof(height_m) AS height_type
+FROM towers
+WHERE height_m > 100
+ORDER BY id;
+
+| id | height_m | height_type |
+| --- | --- | --- |
+| 2 | 120 | integer |
+| 12 | 'abc' | text |
+| 13 | '' | text |
+| 14 | 150 | integer |
+| 15 | 9.0e+999 | real |
+| 16 | 2147483648000 | integer |
+
+
+

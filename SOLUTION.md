@@ -162,6 +162,8 @@ The same request from the UI, in Chrome's Network tab: `POST /api/towers` answer
 
 The one infinite height makes `AVG()` infinite, which JSON can't represent, so `avgHeight` is sent as `null` to every client. The tower stored as `"Active"` is missing from `activeCount`.
 
+**Database evidence:** [Section 6](#api-03-what-the-invalid-requests-left-in-the-table). It lists the 12 invalid rows with their stored types, and shows that these values would also distort a corrected `tallCount`.
+
 ---
 
 ### API-04 Names sent as numbers or arrays are silently converted
@@ -219,6 +221,8 @@ Content-Type: application/json; charset=utf-8
 **Root cause:** `COUNT(height_m > 100)` ([server.js:53](server.js#L53)) counts every row where the expression isn't null. The comparison returns 0 or 1, never null, so every row is counted. `SUM(height_m > 100)`, or `COUNT(*) ... WHERE height_m > 100`, would give the intended number.
 
 **Impact:** Every report built on this figure overstates the number of tall towers, on every call.
+
+**Database evidence:** [Section 6](#api-06-the-database-has-one-tall-tower-the-api-reports-three). The table holds one tower taller than 100 m, and running the API's own expression against it returns 3.
 
 ---
 
@@ -429,7 +433,108 @@ message shown: "Added"   rows before=3 after=3
 - **Responses include `X-Powered-By: Express`.** It's a minor hardening item.
 - **Console noise.** Chrome logs `GET /favicon.ico 404 (Not Found)` on every page load, because the app serves no icon. It's harmless, but it puts an error in the console of a healthy page, which makes real errors easier to miss. Apart from that, the only console errors came from UI-01 and UI-06. The `[DEFAULT]: WARN` lines from `libs.chunk.js` visible in some DevTools screenshots come from a browser extension, not from the app, which has no script files of its own.
 
-## 6. Test automation
+## 6. SQL evidence
+
+The queries are in [sql/](sql/), and you run them with `node scripts/query.js <file>`. The script opens `data.sqlite` read-only, so it can't change data, and it needs no SQLite tools installed. The full output is in [evidence/sql-evidence.log](evidence/sql-evidence.log). To regenerate it, start the app on a fresh database and run `bash scripts/sql-evidence.sh`.
+
+### API-06: the database has one tall tower, the API reports three
+
+On a fresh database, the API reports:
+
+```
+$ curl -s http://localhost:3000/api/towers/summary
+{"total":3,"tallCount":3,"activeCount":2,"avgHeight":100}
+```
+
+Query ([sql/api-06-tall-count.sql](sql/api-06-tall-count.sql)), first the rows:
+
+```sql
+SELECT id, name, height_m, height_m > 100 AS taller_than_100m
+FROM towers
+ORDER BY id;
+```
+
+| id | name | height_m | taller_than_100m |
+| --- | --- | --- | --- |
+| 1 | Alpha | 80 | 0 |
+| 2 | Beta | 120 | 1 |
+| 3 | Gamma | 100 | 0 |
+
+Then the correct count next to the expression `server.js` uses:
+
+```sql
+SELECT COUNT(*)              AS total_towers,
+       SUM(height_m > 100)   AS taller_than_100m,
+       COUNT(height_m > 100) AS api_tallCount_expression
+FROM towers;
+```
+
+| total_towers | taller_than_100m | api_tallCount_expression |
+| --- | --- | --- |
+| 3 | 1 | 3 |
+
+The table holds one tower taller than 100 m: Beta. Gamma, at exactly 100 m, is correctly left out. The API reports 3. The last column runs the API's own expression and also gets 3, which confirms the root cause: `COUNT()` counts every row where the comparison is not NULL, and a comparison returns 0 or 1, never NULL. `SUM(height_m > 100)` gives the intended number.
+
+### API-03: what the invalid requests left in the table
+
+This query ([sql/api-03-invalid-rows.sql](sql/api-03-invalid-rows.sql)) was run after replaying the API exploration probes on a fresh database. The ids therefore match [evidence/api-exploration.log](evidence/api-exploration.log): rows 9–13, 15–18 and 20–22 come from probes F1–F5, F7–F10 and F12–F14.
+
+```sql
+SELECT id,
+       quote(substr(name, 1, 20)) AS name_first_20_chars,
+       length(name)               AS name_length,
+       quote(height_m)            AS height_m,
+       typeof(height_m)           AS height_type,
+       quote(status)              AS status
+FROM towers
+WHERE typeof(height_m) <> 'integer'
+   OR height_m NOT BETWEEN 1 AND 1000
+   OR trim(name) = ''
+   OR length(name) > 100
+   OR status NOT IN ('active', 'inactive')
+ORDER BY id;
+```
+
+| id | name_first_20_chars | name_length | height_m | height_type | status |
+| --- | --- | --- | --- | --- | --- |
+| 9 | 'Neg' | 3 | -50 | integer | 'active' |
+| 10 | 'Zero' | 4 | 0 | integer | 'active' |
+| 11 | 'Decimal' | 7 | 12.5 | real | 'active' |
+| 12 | 'TextHeight' | 10 | 'abc' | text | 'active' |
+| 13 | 'EmptyHeight' | 11 | '' | text | 'active' |
+| 15 | 'Infinite' | 8 | 9.0e+999 | real | 'active' |
+| 16 | 'Huge' | 4 | 2147483648000 | integer | 'active' |
+| 17 | 'Banana' | 6 | 10 | integer | 'banana' |
+| 18 | 'CaseStatus' | 10 | 10 | integer | 'Active' |
+| 20 | '' | 0 | 10 | integer | 'active' |
+| 21 | '   ' | 3 | 10 | integer | 'active' |
+| 22 | 'NNNNNNNNNNNNNNNNNNNN' | 1000 | 10 | integer | 'active' |
+
+- The column is declared `INTEGER NOT NULL`, yet it holds a `real` (12.5) and `text` values (`'abc'`, `''`). SQLite doesn't enforce declared types, so the API is the only place these values could have been rejected.
+- `1e309` is stored as `9.0e+999`, which is infinity. That's why the API returns its height as `null`, and why `avgHeight` is `null` in the summary for this data: `{"total":24,"tallCount":24,"activeCount":18,"avgHeight":null}`.
+- The query can't see probe F11, an empty status. The API silently replaced it with `'inactive'` (row 19), which looks valid in the table. Only the API test catches that case.
+
+The same data also breaks a corrected `tallCount`:
+
+```sql
+SELECT id, quote(height_m) AS height_m, typeof(height_m) AS height_type
+FROM towers
+WHERE height_m > 100
+ORDER BY id;
+```
+
+| id | height_m | height_type |
+| --- | --- | --- |
+| 2 | 120 | integer |
+| 12 | 'abc' | text |
+| 13 | '' | text |
+| 14 | 150 | integer |
+| 15 | 9.0e+999 | real |
+| 16 | 2147483648000 | integer |
+
+SQLite sorts every text value above every number, so `'abc'` and `''` count as taller than 100 m. With API-06 fixed, the summary would report 6 tall towers here, but only Beta (120) and row 14 (sent as the string `"150"` and stored as the number 150) are real heights. API-06 has to be fixed together with API-03 to give a correct figure.
+
+## 7. Test automation
 
 Playwright with TypeScript. API tests use Playwright's `request` fixture; UI tests drive Chromium. One command runs everything: `npm test` starts the app, runs 56 tests in about 8 seconds, and stops the app.
 
