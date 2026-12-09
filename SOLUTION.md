@@ -1,6 +1,6 @@
 # Towers service: QA assessment
 
-This document covers how I tested the Towers inventory service, the defects I found, the evidence for each, and the automated tests that guard against them. The application (`server.js`, `public/index.html`) is the system under test and has not been modified.
+This document covers how I tested the Towers inventory service, the defects I found, the evidence for each, the automated tests that guard against them, and the CI workflow that runs those tests. The application (`server.js`, `public/index.html`) is the system under test and has not been modified.
 
 ## 1. Approach
 
@@ -627,3 +627,57 @@ Six baseline tests pass today and protect behaviour that works: listing towers, 
 - Response schema checks for every endpoint.
 - Accessibility checks on the page (axe).
 - Firefox and WebKit projects for the UI tests.
+
+## 8. CI quality gate
+
+[.github/workflows/tests.yml](.github/workflows/tests.yml) runs on GitHub Actions for every push to any branch, for pull requests to `main`, and on demand from the Actions tab. It is one job on `ubuntu-latest`:
+
+| Step | Why |
+|---|---|
+| `npm ci` | Installs exactly what `package-lock.json` records, and fails if the lock file and `package.json` disagree. |
+| `npm run typecheck` | Takes a few seconds, so it runs first: broken test code fails the build before the browser download. |
+| `npx playwright install --with-deps chromium` | Only the browser the UI project uses, plus the Linux libraries it needs. |
+| `npm test` | The same command as locally. Playwright starts the app on port 3100 and resets the database before each test. |
+| Write job summary | Runs even when tests failed, so a red build still explains itself. |
+| Upload artifacts | The HTML report on every run. Traces and screenshots only when something failed. |
+
+### How the results are surfaced
+
+- **The check.** The commit or pull request shows green or red, from the exit code of `npm test`.
+- **Annotations.** When `CI` is set, the config adds Playwright's `github` reporter. It writes one annotation per failed test, with the file and line of the assertion that failed, and they are listed on the run page.
+- **Job summary.** [scripts/ci-summary.js](scripts/ci-summary.js) reads Playwright's JSON report and writes Markdown to the run's summary page. It shows the totals, each failed test with "expected X, received Y", and how many tests still reproduce each known defect. A reviewer can see where things stand without downloading anything. On a green run today it lists 14 defects across 46 tests (UI-07 is not automated).
+- **Artifacts.** `playwright-report` is the full HTML report. `test-results` holds the trace of each failed test, which opens with `npx playwright show-trace`. Both are kept for 14 days.
+
+### What green means
+
+The default run treats the reported defects as known (section 7), so a green build means three things. Nothing that works today has regressed. Every known defect still behaves as reported. The tests themselves ran properly. The build goes red when:
+
+- a baseline test fails, which is a regression;
+- a defect test breaks for some other reason, such as a timeout or a missing element, because `knownBug()` rethrows anything that isn't an assertion failure;
+- a defect is fixed. Its test fails with "no longer reproduces", on purpose, so the fix, the test and this document change together.
+
+Strict mode is not run in CI. With the defects unfixed it would always be red, and a gate that is always red stops anyone reading it, the same problem section 7 describes. Once fixes start landing, a scheduled strict run would show how many defects are left.
+
+### Other choices
+
+- **Least privilege.** `permissions: contents: read`. The job only reads the code, so its token can't push, comment or change settings.
+- **Only the latest commit.** `concurrency` with `cancel-in-progress` cancels an older run on the same branch when a newer push arrives.
+- **A time limit.** `timeout-minutes: 15`. The suite takes under 10 seconds, so a hung server is stopped after 15 minutes instead of GitHub's default of 6 hours.
+- **Caching.** npm's download cache is restored by `setup-node`, keyed on the lock file. Browsers are not cached: Playwright's documentation advises against it, because restoring the cache takes about as long as the download and the Linux libraries have to be installed either way.
+- **Node 24**, the version I tested on locally. `engines` allows 22 and later.
+- **No retries, no `test.only`.** `retries: 0` applies in CI too, so a flaky test shows as a failure. `forbidOnly` fails the build if a `test.only` is committed by mistake, instead of quietly running one test.
+- **Making it a gate.** The workflow reports a status. For it to block merges, the `Type-check and Playwright tests` check has to be marked as required in the repository's branch protection rules for `main`. That is a repository setting, not something the workflow file can do.
+
+### Found while setting up CI: a clean install tried to compile better-sqlite3
+
+Before pushing the workflow, I rehearsed the CI install locally: a fresh copy of the repository, then `npm ci`. It failed. npm ran `node-gyp rebuild` for `better-sqlite3`, and `node-gyp` stopped because it couldn't find Python.
+
+The cause: `better-sqlite3` has a `binding.gyp` file and no install script of its own, so npm assumes `node-gyp rebuild` is its install script. Version 13 doesn't need that step. It ships ready-built binaries for Linux, macOS and Windows in `prebuilds/` and always loads them from there. My existing `node_modules` had never run the step, which is why the tests passed on my machine. npm 11 had warned about it at install time ("install scripts not yet covered by allowScripts"), and I had read the warning as harmless.
+
+GitHub's Ubuntu runners include Python and a compiler, so the step would probably have succeeded there. It would still have compiled SQLite from source on every run for nothing. The bigger problem was for anyone cloning the repository onto a machine without build tools: the setup steps in the README would have failed. The fix is one entry in `package.json`, written by `npm deny-scripts better-sqlite3`:
+
+```json
+"allowScripts": { "better-sqlite3": false }
+```
+
+It blocks that one package's compile step and nothing else. After the change, a clean `npm ci` finishes in about a second, the module loads, and no `build/` directory is created. It's a small issue, but it's the reason to rehearse CI before relying on it: "works on my machine" was hiding a broken first install.

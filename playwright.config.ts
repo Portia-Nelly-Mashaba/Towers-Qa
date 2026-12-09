@@ -12,7 +12,10 @@ export default defineConfig({
   // No retries: the suite is deterministic by design, and a retry would hide flakiness instead of exposing it.
   retries: 0,
   forbidOnly: !!process.env.CI,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // In CI, also annotate failures in the GitHub UI and write JSON for the job summary (scripts/ci-summary.js).
+  reporter: process.env.CI
+    ? [['list'], ['github'], ['html', { open: 'never' }], ['json', { outputFile: 'reports/results.json' }]]
+    : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: 'retain-on-failure',
